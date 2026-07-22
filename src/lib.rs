@@ -2,8 +2,7 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(missing_docs)]
 //! Native IPF (SPS/CAPS) image decoding — a blob-free replacement for `libcapsimage`, letting
-//! the write path turn a `.ipf` into flux without the proprietary library. See
-//! `docs/ipf-port-plan.md`.
+//! the write path turn a `.ipf` into flux without the proprietary library.
 //!
 //! The module is one deep interface: [`Image`] parses the container and, track by track, yields
 //! decoded cells. Callers and tests cross only that seam; the CRC, record walk, block expansion,

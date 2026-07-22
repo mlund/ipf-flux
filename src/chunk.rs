@@ -2,8 +2,8 @@
 //! IPF container walk: a stream of records `{id, len, crc}` (all big-endian) starting with the
 //! canonical `CAPS` record. Every record's CRC is validated (header with its own CRC field
 //! zeroed; `DATA` additionally carries a trailing payload with its own CRC). Clean-room from the
-//! MAME `ipf_dsk.cpp` layout — see `docs/ipf-port-plan.md`. `INFO` gives geometry; each `IMGE`
-//! track descriptor is paired with its `DATA` block-stream payload by a shared key.
+//! MAME `ipf_dsk.cpp` layout. `INFO` gives geometry; each `IMGE` track descriptor is paired with
+//! its `DATA` block-stream payload by a shared key.
 
 use super::crc::crc32;
 use super::{ImageInfo, IpfError};

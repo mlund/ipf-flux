@@ -5,3 +5,6 @@ Cargo.lock
 # only as local test fixtures — never vendored or committed.
 /testdata
 *.ipf
+
+# Local design/planning docs, not tracked.
+/docs
