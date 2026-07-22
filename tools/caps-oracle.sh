@@ -31,7 +31,7 @@ bin="$here/.caps_dump.$(uname -m)"                        # cached compiled harn
 
 # Recompile the harness if the source is newer than the cached binary.
 if [ ! -x "$bin" ] || [ "$here/caps_dump.c" -nt "$bin" ]; then
-    cc "$here/caps_dump.c" -I"$SRC/LibIPF" -I"$SRC/Core" -I"$SRC/Codec" \
+    cc -O2 "$here/caps_dump.c" -I"$SRC/LibIPF" -I"$SRC/Core" -I"$SRC/Codec" \
        "$lib" -Wl,-rpath,"$libdir" -o "$bin"
 fi
 
