@@ -8,3 +8,4 @@ Cargo.lock
 
 # Local design/planning docs, not tracked.
 /docs
+/TIMING.md

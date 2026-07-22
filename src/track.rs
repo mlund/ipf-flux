@@ -7,7 +7,8 @@
 //! at the gap centre. Variable-density tracks (types 3–9) are index-rotated by CAPS: the last
 //! block's splice is placed at `size_cells - index_cells`, then the cells and per-cell density are
 //! rotated left by that amount so `index_cells` becomes cell 0 (the library's non-zero `startbit`)
-//! and the splice lands at cell 0. The density is then reduced to one value per byte.
+//! and the splice lands at cell 0. The rotated per-cell density is then reduced to CAPS's
+//! byte-granular `timebuf`.
 
 use super::mfm::{self, Cell};
 use super::{IpfError, Track, WeakRegion, block, timing};

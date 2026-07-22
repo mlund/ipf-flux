@@ -10,12 +10,13 @@
 # CAPSIMG_SRC; see caps-oracle.sh). It is a local verification tool; nothing here is committed.
 #
 # Usage:  tools/checksum-sweep.sh [SOURCE_DIR]
-#   SOURCE_DIR defaults to ~/syncthing/amiga; the CSV is written to <SOURCE_DIR>/ipf-checksums.csv.
+#   SOURCE_DIR defaults to ~/syncthing/amiga; the CSV is written to <SOURCE_DIR>/ipf-checksums.csv,
+#   or to CHECKSUM_CSV when set.
 
 set -euo pipefail
 
 SRC="${1:-$HOME/syncthing/amiga}"
-CSV="$SRC/ipf-checksums.csv"
+CSV="${CHECKSUM_CSV:-$SRC/ipf-checksums.csv}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FLUX="${IPF_INFO_BIN:-$REPO/target/release/examples/ipf-info}"
 CAPS="$REPO/tools/caps-oracle.sh"

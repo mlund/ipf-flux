@@ -608,11 +608,18 @@ mod tests {
                         );
 
                         let want_timing = json_u16_array(line, "timebuf");
-                        assert_eq!(
-                            track.timing(),
-                            want_timing.as_slice(),
-                            "{ipf} cyl {cyl}/{head} timing"
-                        );
+                        if track.timing() != want_timing.as_slice() {
+                            let differences: Vec<_> = track
+                                .timing()
+                                .iter()
+                                .zip(&want_timing)
+                                .enumerate()
+                                .filter(|(_, (got, want))| got != want)
+                                .take(8)
+                                .map(|(i, (got, want))| (i, *got, *want))
+                                .collect();
+                            panic!("{ipf} cyl {cyl}/{head} timing differs at {differences:?}");
+                        }
 
                         let want_weak = json_weak(line);
                         let got_weak: Vec<_> = track

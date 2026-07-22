@@ -3,8 +3,9 @@
 //! per cell **byte**, **1000 = nominal** (`density = ns / 2` against MAME's per-cell ns model).
 //! Uniform tracks (IMGE type 2) are all-nominal; variable-density schemes (types 3–9) speed up or
 //! slow down specific blocks. Ports MAME `generate_timings` (BSD); the per-cell ns array is then
-//! reduced to one density per byte — the majority density of the byte's cells — which is what CAPS
-//! reports for a byte straddling a density boundary once the track has been index-rotated.
+//! reduced to one density per byte. CAPS rounds each contiguous non-nominal density run up to a
+//! whole byte and places adjacent runs consecutively, starting at the byte containing the first
+//! affected cell.
 
 use super::IpfError;
 use super::chunk::be_u32;
@@ -137,21 +138,71 @@ pub(super) fn per_cell_ns(
     Ok(t)
 }
 
-/// Reduce a per-cell ns array to one density per byte (`ns / 2`). For a byte straddling a density
-/// boundary, CAPS reports the first *non-nominal* cell's density: a sped/slowed region claims a byte
-/// the moment it touches it, and nominal wins only for an all-nominal byte. This matches libcapsimage
-/// on far more disks than a majority vote, though not all — CAPS's exact byte quantization is
-/// internal and not fully reproducible from the per-cell array alone (see `TIMING.md`).
+/// Reduce a circular per-cell ns array to CAPS's byte-granular density (`ns / 2`). Each connected
+/// non-nominal group starts in the byte containing its first cell. Its constituent density runs are
+/// rounded up separately and written consecutively; this accumulated rounding is why a boundary
+/// byte cannot be derived from its own eight cells alone.
 pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
-    per_cell
-        .chunks(8)
-        .map(|byte| {
-            let ns = byte
-                .iter()
-                .copied()
-                .find(|&v| v != NOMINAL_NS)
-                .unwrap_or(NOMINAL_NS);
-            (ns / 2) as u16
-        })
-        .collect()
+    let mut out = vec![NOMINAL_DENSITY; per_cell.len().div_ceil(8)];
+    if per_cell.is_empty() {
+        return out;
+    }
+
+    let Some(nominal) = per_cell.iter().position(|&ns| ns == NOMINAL_NS) else {
+        out.fill((per_cell[0] / 2) as u16);
+        return out;
+    };
+
+    // Start immediately after a nominal cell so a non-nominal group that crosses cell zero is
+    // visited once as one circular group rather than split into a tail and a head.
+    let len = per_cell.len();
+    let out_len = out.len();
+    let mut walked = 1usize;
+    while walked < len {
+        let cell = (nominal + walked) % len;
+        if per_cell[cell] == NOMINAL_NS {
+            walked += 1;
+            continue;
+        }
+
+        let group_start = cell;
+        let mut byte = group_start / 8;
+        while walked < len {
+            let run_ns = per_cell[(nominal + walked) % len];
+            if run_ns == NOMINAL_NS {
+                break;
+            }
+            let mut run_cells = 0usize;
+            while walked < len && per_cell[(nominal + walked) % len] == run_ns {
+                run_cells += 1;
+                walked += 1;
+            }
+            for _ in 0..run_cells.div_ceil(8) {
+                out[byte % out_len] = (run_ns / 2) as u16;
+                byte += 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NOMINAL_NS, per_byte_density};
+
+    #[test]
+    fn density_runs_accumulate_their_byte_rounding() {
+        let mut cells = vec![NOMINAL_NS; 40];
+        cells[3..12].fill(1890); // 9 cells -> 2 bytes, starting in byte 0
+        cells[12..21].fill(1990); // 9 cells -> 2 more bytes, despite starting in byte 1
+        assert_eq!(per_byte_density(&cells), [945, 945, 995, 995, 1000]);
+    }
+
+    #[test]
+    fn density_group_may_cross_the_track_end() {
+        let mut cells = vec![NOMINAL_NS; 24];
+        cells[20..].fill(1890);
+        cells[..5].fill(1890); // one circular 9-cell run
+        assert_eq!(per_byte_density(&cells), [945, 1000, 945]);
+    }
 }
