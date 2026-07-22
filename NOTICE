@@ -16,6 +16,22 @@ MAME source and its full license text: https://github.com/mamedev/mame
 (see the `// license:BSD-3-Clause` / `// copyright-holders:` headers in the
 upstream files above for the exact copyright holders).
 
-The oracle tooling under `tools/` links the proprietary SPS `libcapsimage` for
-local test verification only; that library is never vendored or distributed
-with this crate.
+Clean-room provenance
+---------------------
+
+Behavior not documented by or implemented in the BSD-licensed MAME code was
+reverse-engineered from data and tests. This includes examining IPF records,
+comparing decoded output produced through the public `libcapsimage` API, forming
+hypotheses, and testing those hypotheses across a large image corpus. CAPS's
+per-byte timing quantization and the documented gap-decoding differences were
+derived in this way.
+
+The Rust implementation was not produced by reading, copying, translating, or
+decompiling proprietary CAPS/libcapsimage implementation source code. No such
+source code is part of, or a reference source for, this crate.
+
+The oracle tooling under `tools/` can link a user-supplied proprietary SPS
+`libcapsimage` locally to collect black-box test output through its public API.
+That library, the copyrighted IPF test images, and generated oracle vectors are
+used for local verification only and are never vendored or distributed with
+this crate.
