@@ -82,7 +82,7 @@ oracle output are not tracked.
 - record parsing and corruption checks,
 - track inspection and decode paths.
 
-The current suite contains 23 unit tests plus a compiling public-API doctest.
+The current suite includes unit tests plus a compiling public-API doctest.
 
 ## Current limitations
 

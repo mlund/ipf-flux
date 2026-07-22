@@ -145,19 +145,32 @@ pub(super) fn per_byte_density(per_cell: &[u32], timing_type: u32) -> Vec<u16> {
         return out;
     }
 
-    let Some(nominal) = per_cell.iter().position(|&ns| ns == NOMINAL_NS) else {
-        out.fill((per_cell[0] / 2) as u16);
-        return out;
-    };
-
-    // Start immediately after a nominal cell so a non-nominal group that crosses cell zero is
-    // visited once as one circular group rather than split into a tail and a head.
     let len = per_cell.len();
     let out_len = out.len();
-    let mut walked = 1usize;
-    while walked < len {
-        let cell = (nominal + walked) % len;
+
+    let (start, steps) = if let Some(nominal) = per_cell.iter().position(|&ns| ns == NOMINAL_NS) {
+        // Start immediately after a nominal cell so a non-nominal group that crosses cell zero is
+        // visited once as one circular group rather than split into a tail and a head.
+        ((nominal + 1) % len, len - 1)
+    } else if per_cell.iter().all(|&ns| ns == per_cell[0]) {
+        out.fill((per_cell[0] / 2) as u16);
+        return out;
+    } else {
+        // No nominal cells exist, so choose a run boundary as the circular start point and keep
+        // the multi-run reduction intact instead of flattening the whole track to one value.
+        let start = (0..len)
+            .find(|&i| per_cell[i] != per_cell[(i + len - 1) % len])
+            .unwrap_or(0);
+        (start, len)
+    };
+
+    let mut walked = 0usize;
+    let mut cursor = start;
+    let mut track_first_group = true;
+    while walked < steps {
+        let cell = cursor;
         if per_cell[cell] == NOMINAL_NS {
+            cursor = (cursor + 1) % len;
             walked += 1;
             continue;
         }
@@ -165,18 +178,22 @@ pub(super) fn per_byte_density(per_cell: &[u32], timing_type: u32) -> Vec<u16> {
         let group_start = cell;
         let mut byte = group_start / 8;
         let mut first_run = true;
-        while walked < len {
-            let run_ns = per_cell[(nominal + walked) % len];
+        while walked < steps {
+            let run_ns = per_cell[cursor];
             if run_ns == NOMINAL_NS {
                 break;
             }
             let mut run_cells = 0usize;
-            while walked < len && per_cell[(nominal + walked) % len] == run_ns {
+            while walked < steps && per_cell[cursor] == run_ns {
                 run_cells += 1;
+                cursor = (cursor + 1) % len;
                 walked += 1;
+                if walked == steps {
+                    break;
+                }
             }
             let run_bytes = run_cells.div_ceil(8);
-            if timing_type == 4 && first_run {
+            if timing_type == 4 && track_first_group && first_run {
                 // Type 4 begins with a range that wrapped cell zero before index rotation. CAPS
                 // anchors that first run at its end boundary and lays its rounded bytes backward.
                 let run_end = (group_start + run_cells) % len;
@@ -188,6 +205,7 @@ pub(super) fn per_byte_density(per_cell: &[u32], timing_type: u32) -> Vec<u16> {
             }
             first_run = false;
         }
+        track_first_group = false;
     }
     out
 }
@@ -222,9 +240,26 @@ mod tests {
     }
 
     #[test]
+    fn all_non_nominal_tracks_keep_multiple_density_runs() {
+        let mut cells = vec![1890; 16];
+        cells[8..].fill(1990);
+        assert_eq!(per_byte_density(&cells, 3), [945, 995]);
+    }
+
+    #[test]
     fn type_9_reads_its_fast_slow_mask_from_the_first_descriptor() {
         let mut payload = [0u8; 32];
         payload[24..28].copy_from_slice(&1u32.to_be_bytes()); // block 1 fast, block 2 slow
+        let timing = per_cell_ns(9, 30, 3, &[0, 10, 20, 30], &[5, 15, 25], &payload).unwrap();
+        assert_eq!(&timing[10..15], &[1900; 5]);
+        assert_eq!(&timing[20..25], &[2100; 5]);
+    }
+
+    #[test]
+    fn type_9_ignores_other_descriptor_offsets() {
+        let mut payload = [0u8; 48];
+        payload[24..28].copy_from_slice(&1u32.to_be_bytes()); // block 1 fast, block 2 slow
+        payload[36..40].copy_from_slice(&2u32.to_be_bytes()); // would flip both blocks if misread
         let timing = per_cell_ns(9, 30, 3, &[0, 10, 20, 30], &[5, 15, 25], &payload).unwrap();
         assert_eq!(&timing[10..15], &[1900; 5]);
         assert_eq!(&timing[20..25], &[2100; 5]);
