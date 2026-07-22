@@ -240,7 +240,10 @@ const fn hint_inside(ipos: u32, gap_cells: u32) -> bool {
 }
 
 /// A type-3 gap: a forward (pre-splice) description then a backward (post-splice) one, meeting at
-/// the splice. Ports `generate_block_gap_3`.
+/// the splice. Ports `generate_block_gap_3`, but matches libcapsimage rather than MAME at the
+/// meeting point: MAME inserts a hard `0` cell between the two halves when `gap_cells` is odd;
+/// libcapsimage does not, so the backward half simply covers `gap_cells - spos` cells. (Verified
+/// against the oracle on odd-length type-3 gaps, e.g. StoneAge.)
 fn generate_block_gap_3(
     gap: &mut [Cell],
     gap_cells: u32,
@@ -265,19 +268,12 @@ fn generate_block_gap_3(
         presize + (gap_cells - sum) / 2
     };
     generate_gap_from_description(stream, &mut gap[..spos as usize], spos, true, ctx)?;
-    let mut delta = 0u32;
-    if gap_cells & 1 == 1 {
-        *gap.get_mut(spos as usize)
-            .ok_or(IpfError::MalformedStream)? = Cell::Zero;
-        delta = 1;
-    }
     let post_size = gap_cells
         .checked_sub(spos)
-        .and_then(|v| v.checked_sub(delta))
         .ok_or(IpfError::MalformedStream)?;
     generate_gap_from_description(
         post_stream,
-        gap.get_mut((spos + delta) as usize..)
+        gap.get_mut(spos as usize..)
             .ok_or(IpfError::MalformedStream)?,
         post_size,
         false,
@@ -309,6 +305,33 @@ fn gap_reserved_size(stream: &[u8]) -> Result<(u32, usize), IpfError> {
     }
 }
 
+/// Whether a forward gap description carries a *slack* pattern — a pattern element not immediately
+/// preceded by a sized run. libcapsimage lets such a pattern absorb the gap's unreserved remainder,
+/// so a preceding reserved pattern must then write only its own run rather than extending to the
+/// end. MAME's `ipf_dsk` never supported this (it rejects the second pattern), so decoding the disks
+/// that use it — e.g. some Eclipse titles — is a deliberate divergence toward libcapsimage.
+fn has_slack_pattern(stream: &[u8]) -> bool {
+    let mut pos = 0usize;
+    let mut sized = false; // the previous element was a sized run
+    loop {
+        let Ok((kind, param)) = next_element(stream, &mut pos) else {
+            return false;
+        };
+        match kind {
+            0 => return false,
+            1 => sized = true,
+            2 => {
+                if !sized {
+                    return true;
+                }
+                sized = false;
+                pos += (param as usize).div_ceil(8); // skip the pattern bytes
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Emit `size` gap cells into `out` from a gap description: a stream of sized runs (element 1) and
 /// MFM-encoded patterns (element 2). `pre` places an unsized pattern at the front (forward gap);
 /// otherwise at the back (backward gap). Ports `generate_gap_from_description`.
@@ -323,11 +346,13 @@ fn generate_gap_from_description(
     if res_size > size {
         return Err(IpfError::MalformedStream);
     }
+    // A forward slack pattern fills the unreserved remainder itself, so reserved patterns must not
+    // also extend to the gap end (see [`has_slack_pattern`]).
+    let slack = pre && has_slack_pattern(stream);
     let mut pos = 0usize; // read cursor in `stream`
     let mut at = 0usize; // write cursor in `out`
     let mut written = 0u32; // cells emitted so far
     let mut block_size = 0u32; // pending sized run
-    let mut pattern_size = 0u32; // pending pattern length, in bits
     let mut pattern = [0u8; 16];
 
     loop {
@@ -345,15 +370,9 @@ fn generate_gap_from_description(
                     return Err(IpfError::MalformedStream);
                 }
                 block_size = param.checked_mul(2).ok_or(IpfError::MalformedStream)?;
-                pattern_size = 0;
             }
             2 => {
-                // A pattern at the front of a pre-slice gap needs a preceding size if any is reserved;
-                // two consecutive patterns are invalid.
-                if (pre && res_size != 0 && block_size == 0) || pattern_size != 0 {
-                    return Err(IpfError::MalformedStream);
-                }
-                pattern_size = param;
+                let pattern_size = param;
                 // A zero-bit pattern would make `write_mfm` divide by `patlen = pattern_size * 2`.
                 let pbytes = (pattern_size as usize).div_ceil(8);
                 if pattern_size == 0
@@ -370,8 +389,11 @@ fn generate_gap_from_description(
                 // (`res_size - block_size`) is `checked_sub`.
                 let run = if pre {
                     if block_size == 0 {
-                        size
-                    } else if written.checked_add(block_size) == Some(res_size) {
+                        // A slack pattern (no preceding sized run) fills the remainder of the gap.
+                        size - written
+                    } else if !slack && written.checked_add(block_size) == Some(res_size) {
+                        // The last reserved block extends to the end — unless a later slack pattern
+                        // will fill that remainder instead.
                         size - written
                     } else {
                         block_size

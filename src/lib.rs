@@ -494,6 +494,17 @@ mod tests {
     /// track-by-track against the real `libcapsimage`; absent pairs are skipped.
     const ORACLE_DISKS: &[(&str, &str)] = &[
         (
+            // Forward gaps with a reserved run plus a separate slack pattern — a libcapsimage-only
+            // construct MAME's decoder rejects (whole disk; see `has_slack_pattern`).
+            "testdata/malformed/StoneAge.ipf",
+            "testdata/golden/StoneAge.jsonl",
+        ),
+        (
+            // The same slack-pattern construct on a single protection track (c79h0).
+            "testdata/malformed/MonsterBusiness.ipf",
+            "testdata/golden/MonsterBusiness.jsonl",
+        ),
+        (
             "testdata/amiga/AlienBreed_GameDisk1.ipf",
             "testdata/golden/AlienBreed_GameDisk1.jsonl",
         ),
