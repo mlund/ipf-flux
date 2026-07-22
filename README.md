@@ -26,13 +26,13 @@ The crate is designed as a small, deep API:
   - packed MSB-first cell bytes,
   - track length in bits,
   - write-splice / overlap position,
-  - per-byte timing density,
+  - per-byte cell timing,
   - weak-cell spans.
 - Distinguishes unformatted tracks from missing tracks.
 - Classifies tracks as:
   - unformatted,
   - decoded,
-  - variable-density,
+  - unsupported-timing,
   - unsupported-gap,
   - malformed.
 
@@ -41,16 +41,19 @@ The crate is designed as a small, deep API:
 ```rust
 use ipf_flux::Image;
 
-let image = Image::open("disk.ipf")?;
-let info = image.info();
-let track = image.decode_track(info.min_cyl, info.min_head)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let image = Image::open("disk.ipf")?;
+    let info = image.info();
+    if let Some(track) = image.decode_track(info.min_cyl, info.min_head)? {
+        println!("{} cells", track.len_bits());
+    }
+    Ok(())
+}
 ```
 
-With `default-features = false`, construct images from memory:
+With `default-features = false`, use the same API with in-memory data via
+`Image::from_bytes(&bytes)` instead of `Image::open`.
 
-```rust
-let image = Image::from_bytes(&bytes)?;
-```
 
 ## Verification
 
@@ -60,9 +63,11 @@ The decoder is checked in two complementary ways against a 5,569-image IPF corpu
   [`tools/ipf-database.csv`](tools/ipf-database.csv). All 5,569 images decode without errors.
 - [`tools/checksum-sweep.sh`](tools/checksum-sweep.sh) compares each decoded disk with the real
   `libcapsimage`. Its whole-disk fingerprint covers geometry, track length, write splice, per-byte
-  timing density, weak spans, and weak-masked magnetic cells.
+  cell timing, and weak-masked magnetic cells. Per-track golden tests separately compare weak
+  span metadata.
 - All 5,569 whole-disk fingerprints match exactly, including CAPS's byte-granular timing data,
-  write-splice placement, gap decoding, weak spans, and magnetic cells.
+  write-splice placement, gap decoding, and weak-masked magnetic cells. Every locally available
+  golden fixture also matches its weak spans exactly.
 
 The libcapsimage comparison is a local clean-room verification step; copyrighted IPF images and
 oracle output are not tracked.
@@ -77,7 +82,7 @@ oracle output are not tracked.
 - record parsing and corruption checks,
 - track inspection and decode paths.
 
-The current suite contains 23 unit tests.
+The current suite contains 23 unit tests plus a compiling public-API doctest.
 
 ## Current limitations
 

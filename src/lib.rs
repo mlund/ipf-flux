@@ -8,6 +8,19 @@
 //! decoded cells. Callers and tests cross only that seam; the CRC, record walk, block expansion,
 //! and MFM decode stay internal. Verified against the real `libcapsimage` via
 //! `tools/caps-oracle.sh`.
+//!
+//! ```no_run
+//! use ipf_flux::Image;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let image = Image::open("disk.ipf")?;
+//! let info = image.info();
+//! if let Some(track) = image.decode_track(info.min_cyl, info.min_head)? {
+//!     println!("{} cells", track.len_bits());
+//! }
+//! # Ok(())
+//! # }
+//! ```
 
 mod block;
 mod chunk;
@@ -37,8 +50,8 @@ pub struct ImageInfo {
     pub max_head: u32,
 }
 
-/// Why an IPF image could not be parsed. More variants land with the block/track decoder (P2+),
-/// hence `#[non_exhaustive]`.
+/// Why an IPF image could not be parsed or decoded. The enum is non-exhaustive so callers remain
+/// compatible with additional validation errors in future releases.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum IpfError {
@@ -85,8 +98,9 @@ pub struct WeakRegion {
     pub size_bits: u32,
 }
 
-/// One decoded track: its magnetic cells (packed MSB-first, block order, matching the CAPS
-/// `trackbuf`), the write-splice/overlap position, per-byte cell density, and any weak spans.
+/// One decoded track: its magnetic cells packed MSB-first in CAPS `trackbuf` order, the
+/// write-splice/overlap position, per-byte cell timing, and any weak spans. Variable-density tracks
+/// are index-rotated into the same order reported by CAPS.
 pub struct Track {
     len_bits: u32,
     overlap_bits: u32,
@@ -112,7 +126,8 @@ impl Track {
         &self.cells
     }
 
-    /// Per-byte cell density, one entry per cell byte (1000 = nominal). Higher means denser cells.
+    /// Per-byte cell timing, one entry per cell byte (`1000` = nominal). Values are proportional
+    /// to cell duration, so higher values mean longer/slower cells.
     pub fn timing(&self) -> &[u16] {
         &self.timing
     }
@@ -123,9 +138,9 @@ impl Track {
     }
 }
 
-/// How one track is encoded, from [`Image::inspect`]. The `VariableDensity`/`UnsupportedGap`/
-/// `Malformed` variants are the "rare" formats a dry-run scan looks for: the decoder cannot yet
-/// reproduce them, so they mark images worth keeping as test samples.
+/// The decode status of one track, from [`Image::inspect`]. Standard timing types 2–9 and gap types
+/// 0–3 produce [`Decoded`](Self::Decoded); unsupported values and malformed streams are reported
+/// without aborting the rest of the image survey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackClass {
     /// The track carries no cells (a blank/unformatted track).
@@ -138,9 +153,8 @@ pub enum TrackClass {
         /// Whether the track records a write-splice/overlap position.
         has_splice: bool,
     },
-    /// A timing scheme outside the handled range (the standard types 2–9 all decode), carrying
-    /// the type.
-    VariableDensity(u32),
+    /// A timing type outside the handled range (the standard types 2–9 all decode).
+    UnsupportedTiming(u32),
     /// An out-of-range gap type the decoder does not handle (the standard types 0–3 all decode).
     UnsupportedGap,
     /// The track's stream is malformed (or fails to fill its declared length).
@@ -210,9 +224,8 @@ impl Image {
         )?))
     }
 
-    /// Classify every present track without failing on unsupported ones. Where [`decode_track`]
-    /// returns an error for a rare format, this reports it as a [`TrackClass`] instead — so a
-    /// dry-run scan can survey a whole image and flag the tracks the decoder can't yet handle.
+    /// Classify every present track without failing the whole survey on an unsupported or malformed
+    /// track. Any per-track decoding error is represented by a [`TrackClass`].
     ///
     /// [`decode_track`]: Self::decode_track
     pub fn inspect(&self) -> Vec<TrackReport> {
@@ -228,7 +241,7 @@ impl Image {
                             has_splice: track.overlap_bits() != 0,
                         },
                         Ok(None) => TrackClass::Unformatted,
-                        Err(IpfError::UnsupportedTimingType(t)) => TrackClass::VariableDensity(t),
+                        Err(IpfError::UnsupportedTimingType(t)) => TrackClass::UnsupportedTiming(t),
                         Err(IpfError::UnsupportedGapType(_)) => TrackClass::UnsupportedGap,
                         Err(_) => TrackClass::Malformed,
                     }
@@ -444,7 +457,7 @@ mod tests {
             }
         ));
         assert_eq!(class(1, 0), TrackClass::Unformatted);
-        assert_eq!(class(2, 0), TrackClass::VariableDensity(10));
+        assert_eq!(class(2, 0), TrackClass::UnsupportedTiming(10));
         assert_eq!(class(3, 0), TrackClass::Malformed);
         assert_eq!(class(4, 0), TrackClass::UnsupportedGap);
     }
@@ -477,8 +490,8 @@ mod tests {
 
     #[test]
     fn inspect_decodes_variable_density_disk() {
-        // Xenon2 (if present) carries a real type-3 variable-density track. It now decodes, so no
-        // track is left flagged as rare/undecodable. Skipped when the gitignored fixture is absent.
+        // Xenon2 (if present) carries a real type-3 variable-density track. It decodes like every
+        // other supported timing type. Skipped when the gitignored fixture is absent.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/amiga/Xenon2_Disk1.ipf");
         let Ok(bytes) = std::fs::read(path) else {
             return;

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Scan a folder of zipped Amiga IPF images and record each disk's format to a CSV, flagging the
-# rare/undecodable tracks (variable-density timing, out-of-range gap types, malformed) the decoder
-# can't yet reproduce — the ones worth keeping as test samples.
+# unsupported timing types, out-of-range gap types, or malformed tracks — the cases worth keeping
+# as test samples. Standard variable-density timing types 3–9 decode normally.
 #
 # Each archive is unpacked to a temp dir ONE AT A TIME and deleted right after scanning, so the
 # scan never needs more than one disk's worth of extra space. Original .zip files are never
@@ -58,15 +58,15 @@ while IFS= read -r zip; do
     rm -rf "$tmp"; tmp=""
 done < <(find "$SRC" -type f -iname '*.zip' | sort)
 
-# Count disks with a rare/undecodable track. A proper CSV parse is required — archive and file
+# Count disks with an unsupported or malformed track. A proper CSV parse is required — archive and file
 # names contain commas, so a naive `awk -F,` miscounts (the quoted fields shift the columns).
-rare=$(python3 - "$CSV" <<'PY' 2>/dev/null || echo '?'
+flagged=$(python3 - "$CSV" <<'PY' 2>/dev/null || echo '?'
 import csv, sys
 rows = csv.DictReader(open(sys.argv[1], newline=""))
-print(sum(1 for r in rows if r["variable_density"] or r["gap_type"] or r["malformed"]))
+print(sum(1 for r in rows if r["unsupported_timing"] or r["gap_type"] or r["malformed"]))
 PY
 )
 
 printf '\n' >&2
-echo "scanned $n archive(s) → $rows IPF row(s), $rare with rare/undecodable tracks" >&2
+echo "scanned $n archive(s) → $rows IPF row(s), $flagged with unsupported/malformed tracks" >&2
 echo "wrote $CSV" >&2

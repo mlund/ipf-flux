@@ -46,7 +46,7 @@ static uint64_t fnv_u16(uint64_t h, uint16_t v) {
 
 // One 64-bit fingerprint of the whole decoded disk, byte-for-byte identical to `ipf-info
 // --checksum`: for each formatted track (cyl-major/head-minor) the little-endian cyl, head,
-// tracklen, overlap, the u16 density array, then the cell bytes with weak spans zeroed.
+// tracklen, overlap, the u16 timing array, then the cell bytes with weak spans zeroed.
 static int checksum_main(const char *path) {
     if (CAPSInit() != imgeOk) { fprintf(stderr, "CAPSInit failed\n"); return 1; }
     SDWORD id = CAPSAddImage();

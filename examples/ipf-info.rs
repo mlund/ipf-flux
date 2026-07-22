@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! `ipf-info` — summarise each IPF image's geometry and per-track format as one CSV row, flagging
-//! the rare/undecodable tracks (variable-density timing, out-of-range gap types, malformed
-//! streams). Runs entirely offline from the file — no hardware, no `libcapsimage`.
+//! unsupported timing or gap types and malformed streams. Standard variable-density timing types
+//! 3–9 decode normally. Runs entirely offline from the file — no hardware, no `libcapsimage`.
 //!
 //!     cargo run --example ipf-info -- disk1.ipf disk2.ipf > formats.csv
 //!
@@ -10,14 +10,14 @@
 //! the leading header line (for appending), or `--header` to print just the header and exit.
 //!
 //! With `--checksum`, print instead a 16-hex fingerprint of the fully decoded disk (or `error`) —
-//! one per file. It hashes every formatted track's geometry, splice, density, and cells (weak spans
+//! one per file. It hashes every formatted track's geometry, splice, timing, and cells (weak spans
 //! masked), so it equals the fingerprint the `caps_dump --checksum` oracle computes from the real
 //! `libcapsimage`. A corpus-wide sweep comparing the two turns every disk into an oracle check.
 
 use ipf_flux::{Image, TrackClass};
 use std::process::ExitCode;
 
-const HEADER: &str = "file,tracks,weak,unformatted,variable_density,gap_type,malformed,error";
+const HEADER: &str = "file,tracks,weak,unformatted,unsupported_timing,gap_type,malformed,error";
 
 fn main() -> ExitCode {
     let mut header = true;
@@ -32,14 +32,14 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "-h" | "--help" => {
-                eprintln!("usage: ipf-info [--no-header | --checksum] FILE.ipf...");
+                eprintln!("usage: ipf-info [--header | --no-header | --checksum] FILE.ipf...");
                 return ExitCode::SUCCESS;
             }
             _ => files.push(arg),
         }
     }
     if files.is_empty() {
-        eprintln!("usage: ipf-info [--no-header | --checksum] FILE.ipf...");
+        eprintln!("usage: ipf-info [--header | --no-header | --checksum] FILE.ipf...");
         return ExitCode::FAILURE;
     }
     if checksum_mode {
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
 
 /// FNV-1a (64-bit) over the canonical decoding of `path`: for each formatted track in
 /// cyl-major/head-minor order, the little-endian `cyl`, `head`, `len_bits`, `overlap_bits`, the
-/// `u16` density array, then the cell bytes with weak spans zeroed. Returns `None` if the image
+/// `u16` timing array, then the cell bytes with weak spans zeroed. Returns `None` if the image
 /// fails to open or any present track fails to decode (so the fingerprint is all-or-nothing). The
 /// byte layout is fixed so `caps_dump --checksum` reproduces it exactly from `libcapsimage`.
 fn checksum(path: &str) -> Option<u64> {
@@ -111,13 +111,13 @@ fn row(path: &str) -> String {
     let reports = image.inspect();
 
     let (mut unformatted, mut weak) = (0u32, 0u32);
-    let (mut variable, mut gap, mut malformed) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut timing, mut gap, mut malformed) = (Vec::new(), Vec::new(), Vec::new());
     for r in &reports {
         let at = format!("c{}h{}", r.cylinder, r.head);
         match r.class {
             TrackClass::Decoded { weak_regions, .. } => weak += u32::from(weak_regions > 0),
             TrackClass::Unformatted => unformatted += 1,
-            TrackClass::VariableDensity(t) => variable.push(format!("{at}(type{t})")),
+            TrackClass::UnsupportedTiming(t) => timing.push(format!("{at}(type{t})")),
             TrackClass::UnsupportedGap => gap.push(at),
             TrackClass::Malformed => malformed.push(at),
         }
@@ -129,7 +129,7 @@ fn row(path: &str) -> String {
         reports.len(),
         weak,
         unformatted,
-        csv(&variable.join(" ")),
+        csv(&timing.join(" ")),
         csv(&gap.join(" ")),
         csv(&malformed.join(" ")),
     )

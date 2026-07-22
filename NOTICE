@@ -32,7 +32,7 @@ derived in this way include:
   differences from MAME.
 
 These rules are verified by whole-disk fingerprints over 5,569 IPF images. The
-fingerprints cover geometry, track length, write splice, timing density, weak
+fingerprints cover geometry, track length, write splice, cell timing, weak
 spans, and weak-masked magnetic cells; all 5,569 match `libcapsimage`.
 
 The Rust implementation was not produced by reading, copying, translating, or
