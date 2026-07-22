@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "ipf-flux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "BSD-3-Clause"
+description = "Native IPF (SPS/CAPS) floppy-image decoder — turns .ipf tracks into MFM flux cells without libcapsimage"
+repository = "https://github.com/mlund/ipf-flux"
+authors = ["Mikael Lund"]
+keywords = ["amiga", "floppy", "ipf", "caps", "flux"]
+categories = ["parser-implementations", "encoding", "no-std"]
+exclude = ["/testdata", "/tools", "/docs", "/.github"]
+
+[dependencies]
+thiserror = { version = "2", default-features = false }
+
+[features]
+default = ["std"]
+# Enables the filesystem convenience API (`Image::open`) and the `IpfError::Io` variant.
+# Disable (`default-features = false`) for a `no_std` + `alloc` build.
+std = []

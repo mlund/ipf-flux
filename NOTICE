@@ -1,0 +1,23 @@
+ipf-flux — a native, blob-free IPF (SPS/CAPS) floppy-image decoder.
+
+The decoder is a Rust port of MAME's floppy-format code (chiefly
+`src/lib/formats/ipf_dsk.cpp`, and the `generate_block*` / `track_write_*` /
+`generate_timings` routines), which the MAME project licenses under the
+3-Clause BSD License (SPDX: BSD-3-Clause). Individual files under `src/` note
+the specific upstream routines they derive from.
+
+Accordingly, every file in this crate is licensed under BSD-3-Clause (see the
+SPDX header in each). This includes the clean-room and standard-algorithm files
+(`chunk.rs`, `crc.rs`), kept BSD for a single uniform crate license rather than
+mixing licenses within the source tree. This notice preserves MAME's
+attribution and BSD copyright, as BSD-3-Clause requires. The crate is NOT
+re-licensed as MIT/Apache — it inherits MAME's BSD-3-Clause provenance.
+
+MAME source and its full license text: https://github.com/mamedev/mame
+(see the `// license:BSD-3-Clause` / `// copyright-holders:` headers in the
+upstream files above for the exact copyright holders).
+
+The oracle tooling under `tools/` links the proprietary SPS `libcapsimage` for
+local test verification only; that library is never vendored or distributed
+with this crate, and the copyrighted `.ipf` disk images under `testdata/` are
+never committed.
