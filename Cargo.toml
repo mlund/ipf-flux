@@ -9,7 +9,7 @@ description = "Native IPF (SPS/CAPS) floppy-image decoder — turns .ipf tracks 
 repository = "https://github.com/mlund/ipf-flux"
 authors = ["Mikael Lund"]
 keywords = ["amiga", "floppy", "ipf", "caps", "flux"]
-categories = ["parser-implementations", "encoding", "no-std"]
+categories = ["encoding", "no-std"]
 exclude = ["/testdata", "/tools", "/docs", "/.github"]
 
 [dependencies]
