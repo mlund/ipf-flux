@@ -58,8 +58,14 @@ while IFS= read -r zip; do
     rm -rf "$tmp"; tmp=""
 done < <(find "$SRC" -type f -iname '*.zip' | sort)
 
-# variable_density, gap_type, malformed are CSV columns 6-8 (space-separated, never quoted).
-rare=$(awk -F, 'NR>1 && ($6 != "" || $7 != "" || $8 != "")' "$CSV" | wc -l | tr -d ' ')
+# Count disks with a rare/undecodable track. A proper CSV parse is required — archive and file
+# names contain commas, so a naive `awk -F,` miscounts (the quoted fields shift the columns).
+rare=$(python3 - "$CSV" <<'PY' 2>/dev/null || echo '?'
+import csv, sys
+rows = csv.DictReader(open(sys.argv[1], newline=""))
+print(sum(1 for r in rows if r["variable_density"] or r["gap_type"] or r["malformed"]))
+PY
+)
 
 printf '\n' >&2
 echo "scanned $n archive(s) → $rows IPF row(s), $rare with rare/undecodable tracks" >&2
