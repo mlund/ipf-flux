@@ -22,9 +22,18 @@ Clean-room provenance
 Behavior not documented by or implemented in the BSD-licensed MAME code was
 reverse-engineered from data and tests. This includes examining IPF records,
 comparing decoded output produced through the public `libcapsimage` API, forming
-hypotheses, and testing those hypotheses across a large image corpus. CAPS's
-per-byte timing quantization and the documented gap-decoding differences were
-derived in this way.
+hypotheses, and testing those hypotheses across a large image corpus. Rules
+derived in this way include:
+
+- CAPS's run-based, byte-granular density quantization, including the
+  end-anchored circular timing-type-4 case;
+- the timing-type-9 fast/slow mask location and interpretation; and
+- type-3 gap slack ownership, splice placement, and other documented gap
+  differences from MAME.
+
+These rules are verified by whole-disk fingerprints over 5,569 IPF images. The
+fingerprints cover geometry, track length, write splice, timing density, weak
+spans, and weak-masked magnetic cells; all 5,569 match `libcapsimage`.
 
 The Rust implementation was not produced by reading, copying, translating, or
 decompiling proprietary CAPS/libcapsimage implementation source code. No such

@@ -74,7 +74,7 @@ pub(super) fn generate(
         track.rotate_left(shift);
         density.rotate_left(shift);
         let overlap = (splice as u32 + index_cells) % size_cells; // splice after the rotation
-        (timing::per_byte_density(&density), overlap)
+        (timing::per_byte_density(&density, timing_type), overlap)
     } else {
         (timing::uniform_density(size_cells), splice as u32)
     };

@@ -260,10 +260,14 @@ fn generate_block_gap_3(
     if sum > gap_cells {
         return Err(IpfError::MalformedStream);
     }
-    // The index-aligned hint wins when it lands inside the gap, else split at the reserved centre.
+    // The index-aligned hint wins when it lands inside the gap. Otherwise, when only the forward
+    // description has a slack pattern, it owns all space not reserved by the backward description.
+    // If both sides can absorb slack (or neither can), split it evenly around the reserved halves.
     // `presize <= sum <= gap_cells <= gap.len()`, so `spos` indexes within the gap either way.
     let spos = if hint_inside(ipos, gap_cells) {
         ipos
+    } else if has_slack_pattern(stream) && !has_slack_pattern(post_stream) {
+        gap_cells - postsize
     } else {
         presize + (gap_cells - sum) / 2
     };
@@ -489,5 +493,30 @@ mod tests {
             compute_size_cells(&desc, 1),
             Err(IpfError::MalformedStream)
         ));
+    }
+
+    #[test]
+    fn type_3_forward_slack_owns_all_unreserved_cells() {
+        // Forward: an unsized pattern. Backward: an 8-cell reserved run and its pattern.
+        let stream = [
+            0x22, 0x08, 0x4e, 0x00, // pre pattern + end
+            0x21, 0x04, 0x22, 0x08, 0x00, 0x00, // post run + pattern + end
+        ];
+        let mut gap = [Cell::Zero; 32];
+        let mut ctx = false;
+        let splice = generate_block_gap_3(&mut gap, 32, &stream, IPOS_NONE, &mut ctx).unwrap();
+        assert_eq!(splice, 24); // 32 cells minus the backward description's 8 reserved cells
+    }
+
+    #[test]
+    fn type_3_splits_unreserved_cells_when_both_sides_absorb_slack() {
+        let stream = [
+            0x22, 0x08, 0x4e, 0x00, // pre slack pattern + end
+            0x22, 0x08, 0x00, 0x00, // post slack pattern + end
+        ];
+        let mut gap = [Cell::Zero; 32];
+        let mut ctx = false;
+        let splice = generate_block_gap_3(&mut gap, 32, &stream, IPOS_NONE, &mut ctx).unwrap();
+        assert_eq!(splice, 16);
     }
 }

@@ -20,6 +20,8 @@ The crate is designed as a small, deep API:
 - `no_std`-friendly core; the default `std` feature adds filesystem loading and I/O errors.
 - Validates CAPS record structure and CRC-32 checksums.
 - Reads `INFO`, `IMGE`, and `DATA` records.
+- Handles standard timing types 2–9, including variable-density and circular timing regions.
+- Handles gap types 0–3, including asymmetric slack patterns and index-aligned write splices.
 - Decodes track data into:
   - packed MSB-first cell bytes,
   - track length in bits,
@@ -59,9 +61,8 @@ The decoder is checked in two complementary ways against a 5,569-image IPF corpu
 - [`tools/checksum-sweep.sh`](tools/checksum-sweep.sh) compares each decoded disk with the real
   `libcapsimage`. Its whole-disk fingerprint covers geometry, track length, write splice, per-byte
   timing density, weak spans, and weak-masked magnetic cells.
-- 5,552 of 5,569 whole-disk fingerprints match exactly.
-- Every variable-density image matches, including CAPS's byte-granular timing data. The remaining
-  17 mismatches are on uniform-density images and are unrelated to timing quantization.
+- All 5,569 whole-disk fingerprints match exactly, including CAPS's byte-granular timing data,
+  write-splice placement, gap decoding, weak spans, and magnetic cells.
 
 The libcapsimage comparison is a local clean-room verification step; copyrighted IPF images and
 oracle output are not tracked.
@@ -76,7 +77,7 @@ oracle output are not tracked.
 - record parsing and corruption checks,
 - track inspection and decode paths.
 
-The current suite contains 19 unit tests.
+The current suite contains 23 unit tests.
 
 ## Current limitations
 
@@ -87,7 +88,8 @@ This crate is intentionally narrower than the full CAPS/SPS feature set.
 - No multi-revolution track data support.
 - No sector/revolution metadata API.
 - Only the record and track formats currently exercised by the decoder are handled.
-- Variable-density and gap handling are partial rather than a full CAPS implementation.
+- Compatibility is verified for every format construct present in the corpus; unobserved CAPS
+  constructs may still require additional implementation.
 
 ## Notes
 

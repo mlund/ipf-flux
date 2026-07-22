@@ -639,7 +639,17 @@ mod tests {
                                 want[b] &= !m;
                             }
                         }
-                        assert_eq!(got, want, "{ipf} cyl {cyl}/{head} cells");
+                        if got != want {
+                            let differences: Vec<_> = got
+                                .iter()
+                                .zip(&want)
+                                .enumerate()
+                                .filter(|(_, (got, want))| got != want)
+                                .take(8)
+                                .map(|(i, (got, want))| (i, *got, *want))
+                                .collect();
+                            panic!("{ipf} cyl {cyl}/{head} cells differ at {differences:02x?}");
+                        }
                     }
                 }
             }

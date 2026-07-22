@@ -118,12 +118,8 @@ pub(super) fn per_cell_ns(
             }
         }
         9 => {
-            // A per-block bit mask (a u32 just past the block descriptors) selects fast vs slow.
-            let off = 32 * bc + 12;
-            let mask = be_u32(
-                payload.get(off..off + 4).ok_or(IpfError::MalformedStream)?,
-                0,
-            );
+            // The first descriptor's gap-pattern word doubles as a per-block fast/slow mask.
+            let mask = be_u32(payload.get(24..28).ok_or(IpfError::MalformedStream)?, 0);
             for i in 1..bc {
                 let ns = if mask & (1 << (i - 1)) != 0 {
                     1900
@@ -138,11 +134,12 @@ pub(super) fn per_cell_ns(
     Ok(t)
 }
 
-/// Reduce a circular per-cell ns array to CAPS's byte-granular density (`ns / 2`). Each connected
-/// non-nominal group starts in the byte containing its first cell. Its constituent density runs are
-/// rounded up separately and written consecutively; this accumulated rounding is why a boundary
-/// byte cannot be derived from its own eight cells alone.
-pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
+/// Reduce a circular per-cell ns array to CAPS's byte-granular density (`ns / 2`). A connected
+/// non-nominal group normally starts in the byte containing its first cell; type 4's initially
+/// wrapped run is instead anchored at its ending boundary. Constituent density runs are rounded up
+/// separately and written consecutively, so a boundary byte cannot be derived from its own eight
+/// cells alone.
+pub(super) fn per_byte_density(per_cell: &[u32], timing_type: u32) -> Vec<u16> {
     let mut out = vec![NOMINAL_DENSITY; per_cell.len().div_ceil(8)];
     if per_cell.is_empty() {
         return out;
@@ -167,6 +164,7 @@ pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
 
         let group_start = cell;
         let mut byte = group_start / 8;
+        let mut first_run = true;
         while walked < len {
             let run_ns = per_cell[(nominal + walked) % len];
             if run_ns == NOMINAL_NS {
@@ -177,10 +175,18 @@ pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
                 run_cells += 1;
                 walked += 1;
             }
-            for _ in 0..run_cells.div_ceil(8) {
+            let run_bytes = run_cells.div_ceil(8);
+            if timing_type == 4 && first_run {
+                // Type 4 begins with a range that wrapped cell zero before index rotation. CAPS
+                // anchors that first run at its end boundary and lays its rounded bytes backward.
+                let run_end = (group_start + run_cells) % len;
+                byte = (run_end / 8 + out_len - run_bytes % out_len) % out_len;
+            }
+            for _ in 0..run_bytes {
                 out[byte % out_len] = (run_ns / 2) as u16;
                 byte += 1;
             }
+            first_run = false;
         }
     }
     out
@@ -188,14 +194,14 @@ pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOMINAL_NS, per_byte_density};
+    use super::{NOMINAL_NS, per_byte_density, per_cell_ns};
 
     #[test]
     fn density_runs_accumulate_their_byte_rounding() {
         let mut cells = vec![NOMINAL_NS; 40];
         cells[3..12].fill(1890); // 9 cells -> 2 bytes, starting in byte 0
         cells[12..21].fill(1990); // 9 cells -> 2 more bytes, despite starting in byte 1
-        assert_eq!(per_byte_density(&cells), [945, 945, 995, 995, 1000]);
+        assert_eq!(per_byte_density(&cells, 3), [945, 945, 995, 995, 1000]);
     }
 
     #[test]
@@ -203,6 +209,24 @@ mod tests {
         let mut cells = vec![NOMINAL_NS; 24];
         cells[20..].fill(1890);
         cells[..5].fill(1890); // one circular 9-cell run
-        assert_eq!(per_byte_density(&cells), [945, 1000, 945]);
+        assert_eq!(per_byte_density(&cells, 3), [945, 1000, 945]);
+    }
+
+    #[test]
+    fn type_4_anchors_its_wrapped_first_run_at_the_end_boundary() {
+        let mut cells = vec![NOMINAL_NS; 32];
+        cells[27..].fill(1890);
+        cells[..5].fill(1890); // 10 cells -> 2 bytes ending at cell 5
+        cells[5..14].fill(1990); // 9 cells -> 2 subsequent bytes
+        assert_eq!(per_byte_density(&cells, 4), [995, 995, 945, 945]);
+    }
+
+    #[test]
+    fn type_9_reads_its_fast_slow_mask_from_the_first_descriptor() {
+        let mut payload = [0u8; 32];
+        payload[24..28].copy_from_slice(&1u32.to_be_bytes()); // block 1 fast, block 2 slow
+        let timing = per_cell_ns(9, 30, 3, &[0, 10, 20, 30], &[5, 15, 25], &payload).unwrap();
+        assert_eq!(&timing[10..15], &[1900; 5]);
+        assert_eq!(&timing[20..25], &[2100; 5]);
     }
 }
