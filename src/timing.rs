@@ -137,20 +137,21 @@ pub(super) fn per_cell_ns(
     Ok(t)
 }
 
-/// Reduce a per-cell ns array to one density per byte (`ns / 2`), taking the majority ns among the
-/// (up to 8) cells of each byte — the value CAPS reports for a byte straddling a density boundary.
+/// Reduce a per-cell ns array to one density per byte (`ns / 2`). For a byte straddling a density
+/// boundary, CAPS reports the first *non-nominal* cell's density: a sped/slowed region claims a byte
+/// the moment it touches it, and nominal wins only for an all-nominal byte. This matches libcapsimage
+/// on far more disks than a majority vote, though not all — CAPS's exact byte quantization is
+/// internal and not fully reproducible from the per-cell array alone (see `TIMING.md`).
 pub(super) fn per_byte_density(per_cell: &[u32]) -> Vec<u16> {
     per_cell
         .chunks(8)
         .map(|byte| {
-            let (mut best, mut best_count) = (byte[0], 0usize);
-            for &v in byte {
-                let count = byte.iter().filter(|&&x| x == v).count();
-                if count > best_count {
-                    (best, best_count) = (v, count);
-                }
-            }
-            (best / 2) as u16
+            let ns = byte
+                .iter()
+                .copied()
+                .find(|&v| v != NOMINAL_NS)
+                .unwrap_or(NOMINAL_NS);
+            (ns / 2) as u16
         })
         .collect()
 }
