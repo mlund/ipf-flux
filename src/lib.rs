@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #![cfg_attr(not(feature = "std"), no_std)]
 #![warn(missing_docs)]
+#![forbid(unsafe_code)]
 //! Native IPF (SPS/CAPS) image decoding — a blob-free replacement for `libcapsimage`, letting
 //! the write path turn a `.ipf` into flux without the proprietary library.
 //!
@@ -98,9 +99,11 @@ pub struct WeakRegion {
     pub size_bits: u32,
 }
 
-/// One decoded track: its magnetic cells packed MSB-first in CAPS `trackbuf` order, the
-/// write-splice/overlap position, per-byte cell timing, and any weak spans. Variable-density tracks
-/// are index-rotated into the same order reported by CAPS.
+/// One decoded track: cells, write-splice position, per-byte timing, and weak spans.
+///
+/// Cells are packed MSB-first in CAPS `trackbuf` order. Variable-density tracks are index-rotated
+/// into the same order reported by CAPS.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
     len_bits: u32,
     overlap_bits: u32,
@@ -111,36 +114,56 @@ pub struct Track {
 
 impl Track {
     /// The track length in bit-cells.
+    #[must_use]
     pub const fn len_bits(&self) -> u32 {
         self.len_bits
     }
 
     /// The write-splice (overlap) position, in cells — where the track's write wrapped.
+    #[must_use]
     pub const fn overlap_bits(&self) -> u32 {
         self.overlap_bits
     }
 
     /// The decoded cells packed MSB-first, `⌈len_bits / 8⌉` bytes. Bits inside [`weak`](Self::weak)
     /// spans are not meaningful (the physical data is non-deterministic).
+    #[must_use]
     pub fn cells(&self) -> &[u8] {
         &self.cells
     }
 
+    /// [`cells`](Self::cells) with every [`weak`](Self::weak) span zeroed — deterministic and
+    /// reproducible, unlike the raw bits which vary on every read of the physical disk.
+    #[must_use]
+    pub fn cells_masked(&self) -> Vec<u8> {
+        let mut cells = self.cells.clone();
+        for w in &self.weak {
+            for bit in w.start_bit..w.start_bit + w.size_bits {
+                let i = bit as usize;
+                cells[i >> 3] &= !(0x80 >> (i & 7));
+            }
+        }
+        cells
+    }
+
     /// Per-byte cell timing, one entry per cell byte (`1000` = nominal). Values are proportional
     /// to cell duration, so higher values mean longer/slower cells.
+    #[must_use]
     pub fn timing(&self) -> &[u16] {
         &self.timing
     }
 
     /// The track's weak (non-deterministic) cell spans, if any.
+    #[must_use]
     pub fn weak(&self) -> &[WeakRegion] {
         &self.weak
     }
 }
 
-/// The decode status of one track, from [`Image::inspect`]. Standard timing types 2–9 and gap types
-/// 0–3 produce [`Decoded`](Self::Decoded); unsupported values and malformed streams are reported
-/// without aborting the rest of the image survey.
+/// The decode status of one track, from [`Image::inspect`].
+///
+/// Standard timing types 2–9 and gap types 0–3 produce [`Decoded`](Self::Decoded); unsupported
+/// values and malformed streams are reported without aborting the rest of the image survey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackClass {
     /// The track carries no cells (a blank/unformatted track).
@@ -155,8 +178,8 @@ pub enum TrackClass {
     },
     /// A timing type outside the handled range (the standard types 2–9 all decode).
     UnsupportedTiming(u32),
-    /// An out-of-range gap type the decoder does not handle (the standard types 0–3 all decode).
-    UnsupportedGap,
+    /// A gap type outside the handled range (the standard types 0–3 all decode).
+    UnsupportedGap(u32),
     /// The track's stream is malformed (or fails to fill its declared length).
     Malformed,
 }
@@ -179,13 +202,34 @@ pub struct Image {
     bytes: Vec<u8>,
 }
 
+impl core::fmt::Debug for Image {
+    /// Reports [`info`](Self::info) and track count; elides the raw file bytes, which can run to
+    /// megabytes.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Image")
+            .field("info", &self.info)
+            .field("tracks", &self.tracks.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Image {
     /// Parse an IPF image from its raw bytes, validating every record CRC.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the data isn't a valid IPF container: a bad signature, a truncated or
+    /// malformed record, a CRC mismatch, or a missing `INFO` record.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, IpfError> {
         Self::from_vec(bytes.to_vec())
     }
 
     /// Parse an IPF image from a file. Requires the `std` feature.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IpfError::Io`] if the file can't be read, or any [`from_bytes`](Self::from_bytes)
+    /// error if its contents aren't a valid IPF container.
     #[cfg(feature = "std")]
     pub fn open(path: impl AsRef<Path>) -> Result<Self, IpfError> {
         Self::from_vec(std::fs::read(path)?)
@@ -202,16 +246,13 @@ impl Image {
     }
 
     /// The disk geometry declared by the image.
+    #[must_use]
     pub const fn info(&self) -> ImageInfo {
         self.info
     }
 
-    /// Decode the track at (`cyl`, `head`). Returns `None` if that track is absent from the image
-    /// or is unformatted (has no cells).
-    pub fn decode_track(&self, cyl: u32, head: u32) -> Result<Option<Track>, IpfError> {
-        let Some(desc) = self.tracks.iter().find(|t| t.cyl == cyl && t.head == head) else {
-            return Ok(None);
-        };
+    /// Decode a track descriptor. `None` if the track is unformatted (has no cells).
+    fn decode_desc(&self, desc: &chunk::TrackDesc) -> Result<Option<Track>, IpfError> {
         if desc.size_cells == 0 {
             return Ok(None); // unformatted
         }
@@ -224,27 +265,38 @@ impl Image {
         )?))
     }
 
+    /// Decode the track at (`cyl`, `head`). Returns `None` if that track is absent from the image
+    /// or is unformatted (has no cells).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the track's data/gap stream is malformed, or uses a timing or gap type
+    /// this decoder doesn't support.
+    pub fn decode_track(&self, cyl: u32, head: u32) -> Result<Option<Track>, IpfError> {
+        let Some(desc) = self.tracks.iter().find(|t| t.cyl == cyl && t.head == head) else {
+            return Ok(None);
+        };
+        self.decode_desc(desc)
+    }
+
     /// Classify every present track without failing the whole survey on an unsupported or malformed
     /// track. Any per-track decoding error is represented by a [`TrackClass`].
     ///
     /// [`decode_track`]: Self::decode_track
+    #[must_use]
     pub fn inspect(&self) -> Vec<TrackReport> {
         self.tracks
             .iter()
             .map(|desc| {
-                let class = if desc.size_cells == 0 {
-                    TrackClass::Unformatted
-                } else {
-                    match self.decode_track(desc.cyl, desc.head) {
-                        Ok(Some(track)) => TrackClass::Decoded {
-                            weak_regions: track.weak().len(),
-                            has_splice: track.overlap_bits() != 0,
-                        },
-                        Ok(None) => TrackClass::Unformatted,
-                        Err(IpfError::UnsupportedTimingType(t)) => TrackClass::UnsupportedTiming(t),
-                        Err(IpfError::UnsupportedGapType(_)) => TrackClass::UnsupportedGap,
-                        Err(_) => TrackClass::Malformed,
-                    }
+                let class = match self.decode_desc(desc) {
+                    Ok(Some(track)) => TrackClass::Decoded {
+                        weak_regions: track.weak().len(),
+                        has_splice: track.overlap_bits() != 0,
+                    },
+                    Ok(None) => TrackClass::Unformatted,
+                    Err(IpfError::UnsupportedTimingType(t)) => TrackClass::UnsupportedTiming(t),
+                    Err(IpfError::UnsupportedGapType(g)) => TrackClass::UnsupportedGap(g),
+                    Err(_) => TrackClass::Malformed,
                 };
                 TrackReport {
                     cylinder: desc.cyl,
@@ -425,8 +477,8 @@ mod tests {
         let mut img = caps();
         img.extend(info_record(0, 4, 0, 0));
         let block = one_block_payload(&[0x00, 0xFF]); // decodes to 32 cells
-        // A one-block payload whose data-stream element type (5 low bits) is 4 — not a valid type
-        // {0,1,2,3,5} — so the decoder rejects the stream.
+                                                      // A one-block payload whose data-stream element type (5 low bits) is 4 — not a valid type
+                                                      // {0,1,2,3,5} — so the decoder rejects the stream.
         let mut bad = one_block_payload(&[0x00, 0xFF]);
         bad[32] = (1 << 5) | 4; // element header at the stream start: 1 length byte, type 4
         let gap = gap_block_payload(4); // gap type 4 (out of range; types 0–3 decode)
@@ -459,7 +511,7 @@ mod tests {
         assert_eq!(class(1, 0), TrackClass::Unformatted);
         assert_eq!(class(2, 0), TrackClass::UnsupportedTiming(10));
         assert_eq!(class(3, 0), TrackClass::Malformed);
-        assert_eq!(class(4, 0), TrackClass::UnsupportedGap);
+        assert_eq!(class(4, 0), TrackClass::UnsupportedGap(4));
     }
 
     #[test]
@@ -608,7 +660,7 @@ mod tests {
                 match json_u32(line, "tracklen_bits") {
                     // Absent or zero length ⇒ unformatted track.
                     Some(0) | None => {
-                        assert!(track.is_none(), "{ipf} cyl {cyl}/{head} unformatted")
+                        assert!(track.is_none(), "{ipf} cyl {cyl}/{head} unformatted");
                     }
                     Some(bits) => {
                         let track = track.unwrap();
@@ -642,13 +694,13 @@ mod tests {
                             .collect();
                         assert_eq!(got_weak, want_weak, "{ipf} cyl {cyl}/{head} weak spans");
 
-                        // Weak-span bits are DENNOISE-random in the golden; mask them in both.
-                        let mut got = track.cells().to_vec();
+                        // Weak-span bits are DENNOISE-random in the golden; mask them in both
+                        // (already asserted equal to `track`'s own spans above).
+                        let got = track.cells_masked();
                         let mut want = json_hex(line, "trackbuf").unwrap();
                         for (start, size) in &want_weak {
                             for bit in *start..*start + *size {
                                 let (b, m) = ((bit / 8) as usize, 0x80u8 >> (bit % 8));
-                                got[b] &= !m;
                                 want[b] &= !m;
                             }
                         }

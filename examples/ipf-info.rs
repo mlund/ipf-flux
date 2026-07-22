@@ -69,12 +69,12 @@ fn checksum(path: &str) -> Option<u64> {
     // FNV-1a: xor each byte into the accumulator, then multiply by the 64-bit FNV prime.
     fn feed(h: &mut u64, bytes: &[u8]) {
         for &b in bytes {
-            *h = (*h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+            *h = (*h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
     }
     let image = Image::open(path).ok()?;
     let info = image.info();
-    let mut h = 0xcbf29ce484222325u64; // FNV offset basis
+    let mut h = 0xcbf2_9ce4_8422_2325_u64; // FNV offset basis
     for cyl in info.min_cyl..=info.max_cyl {
         for head in info.min_head..=info.max_head {
             let Some(track) = image.decode_track(cyl, head).ok()? else {
@@ -88,13 +88,7 @@ fn checksum(path: &str) -> Option<u64> {
                 feed(&mut h, &d.to_le_bytes());
             }
             // Weak cells already pack to 0, but mask defensively to match the oracle's masking.
-            let mut cells = track.cells().to_vec();
-            for w in track.weak() {
-                for bit in w.start_bit..w.start_bit + w.size_bits {
-                    cells[(bit / 8) as usize] &= !(0x80u8 >> (bit % 8));
-                }
-            }
-            feed(&mut h, &cells);
+            feed(&mut h, &track.cells_masked());
         }
     }
     Some(h)
@@ -118,7 +112,7 @@ fn row(path: &str) -> String {
             TrackClass::Decoded { weak_regions, .. } => weak += u32::from(weak_regions > 0),
             TrackClass::Unformatted => unformatted += 1,
             TrackClass::UnsupportedTiming(t) => timing.push(format!("{at}(type{t})")),
-            TrackClass::UnsupportedGap => gap.push(at),
+            TrackClass::UnsupportedGap(t) => gap.push(format!("{at}(type{t})")),
             TrackClass::Malformed => malformed.push(at),
         }
     }

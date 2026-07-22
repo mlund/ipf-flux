@@ -14,7 +14,21 @@ pub(super) enum Cell {
 }
 
 const fn bit_cell(set: bool) -> Cell {
-    if set { Cell::One } else { Cell::Zero }
+    if set {
+        Cell::One
+    } else {
+        Cell::Zero
+    }
+}
+
+/// Read bit `i` (MSB-first) from a packed byte buffer.
+const fn bit_at(data: &[u8], i: usize) -> bool {
+    data[i >> 3] & (0x80 >> (i & 7)) != 0
+}
+
+/// Set bit `i` (MSB-first) in a packed byte buffer.
+fn set_bit(data: &mut [u8], i: usize) {
+    data[i >> 3] |= 0x80 >> (i & 7);
 }
 
 /// Write `cells` raw cells at `out[*at..]`, one per source bit (MSB-first); update `ctx`.
@@ -26,7 +40,7 @@ pub(super) fn write_raw(
     ctx: &mut bool,
 ) {
     for i in 0..cells {
-        out[*at + i] = bit_cell(data[i >> 3] & (0x80 >> (i & 7)) != 0);
+        out[*at + i] = bit_cell(bit_at(data, i));
     }
     if cells != 0 {
         *ctx = out[*at + cells - 1] == Cell::One;
@@ -48,7 +62,7 @@ pub(super) fn write_mfm(
     let patlen = patlen_bits * 2;
     for i in 0..cells {
         let pos = i.wrapping_add(start_offset) % patlen;
-        let bit = data[(pos >> 4) as usize] & (0x80 >> ((pos >> 1) & 7)) != 0;
+        let bit = bit_at(data, (pos >> 1) as usize);
         out[*at] = if pos & 1 == 1 {
             *ctx = bit;
             bit_cell(bit)
@@ -74,7 +88,7 @@ pub(super) fn pack(cells: &[Cell]) -> Vec<u8> {
     let mut out = vec![0u8; cells.len().div_ceil(8)];
     for (i, c) in cells.iter().enumerate() {
         if *c == Cell::One {
-            out[i >> 3] |= 0x80 >> (i & 7);
+            set_bit(&mut out, i);
         }
     }
     out

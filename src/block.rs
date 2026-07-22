@@ -4,9 +4,9 @@
 //! its data stream (raw / MFM / weak elements) then its gap. Ported from MAME's `generate_block*`
 //! (BSD). Offsets pinned against real payloads + the libcapsimage oracle.
 
-use super::IpfError;
 use super::chunk::be_u32;
 use super::mfm::{self, Cell};
+use super::IpfError;
 
 /// Minimum cell margin either side of an index-aligned splice hint for it to be used instead of a
 /// gap type's default splice position (MAME's `>= 16` / `< gap_cells - 16` guards).
@@ -22,7 +22,11 @@ const B_DATA_DESC_OFF: usize = 28;
 
 /// Gaps shorter than 8 cells are dropped, changing the real track size — a reference quirk.
 const fn effective_gap(gap_cells: u32) -> u32 {
-    if gap_cells < 8 { 0 } else { gap_cells }
+    if gap_cells < 8 {
+        0
+    } else {
+        gap_cells
+    }
 }
 
 /// Largest cell count we accept for one track. A real revolution is ~100k cells (DD) to ~200k
@@ -63,16 +67,14 @@ pub(super) struct BlockPos {
     pub gap: usize,
 }
 
-/// The `ipos` sentinel for every block but the last: no index-aligned splice, so each gap type
-/// falls back to its default splice position (matching MAME's `0xffffffff`).
-pub(super) const IPOS_NONE: u32 = u32::MAX;
-
 /// Expand block `idx` into `track`, advancing `pos` past it; return where it landed. `ipos` is the
-/// index-aligned splice cell for the last block (`size_cells - index_cells`) or [`IPOS_NONE`].
+/// index-aligned splice cell for the last block (`size_cells - index_cells`), or `None` for every
+/// other block: no index-aligned splice, so each gap type falls back to its default splice
+/// position (matching MAME's `0xffffffff` sentinel).
 pub(super) fn generate_block(
     payload: &[u8],
     idx: usize,
-    ipos: u32,
+    ipos: Option<u32>,
     track: &mut [Cell],
     pos: &mut usize,
     ctx: &mut bool,
@@ -98,14 +100,14 @@ pub(super) fn generate_block(
         .get(be_u32(payload, o + B_GAP_DESC_OFF) as usize..)
         .unwrap_or(&[]);
     // The splice-position hint is relative to the gap start (MAME: `ipos > gpos ? ipos-gpos : 0`).
-    let gap_ipos = ipos.saturating_sub(gap_pos as u32);
+    let hint = ipos.map(|ipos| ipos.saturating_sub(gap_pos as u32));
     let splice = generate_block_gap(
         gap_type,
         &mut track[gap_pos..],
         gap_cells,
         pattern,
         gap_stream,
-        gap_ipos,
+        hint,
         ctx,
     )?;
     Ok(BlockPos {
@@ -190,7 +192,7 @@ fn generate_block_gap(
     gap_cells: u32,
     pattern: u8,
     stream: &[u8],
-    ipos: u32,
+    ipos: Option<u32>,
     ctx: &mut bool,
 ) -> Result<u32, IpfError> {
     if gap_cells == 0 {
@@ -198,45 +200,36 @@ fn generate_block_gap(
     }
     match gap_type {
         0 => {
-            // Type 0's bound is inclusive (`ipos + 16 <= gap_cells`), unlike the strict
-            // `hint_inside` used by types 1–3 — a deliberate MAME distinction, not drift.
-            // `saturating_add` (vs MAME's wrapping `ipos+16`) keeps the huge `IPOS_NONE` sentinel
-            // from ever wrapping small and passing this test — equivalent for every in-range hint.
-            let spos = if ipos >= SPLICE_MARGIN && ipos.saturating_add(SPLICE_MARGIN) <= gap_cells {
-                ipos
-            } else {
-                gap_cells >> 1
+            // Type 0's bound is inclusive (`ipos + 16 <= gap_cells`), unlike the strict bound
+            // `splice_hint` uses for types 1–3 — a deliberate MAME distinction, not drift.
+            let spos = match ipos {
+                Some(ipos) if ipos >= SPLICE_MARGIN && ipos + SPLICE_MARGIN <= gap_cells => ipos,
+                _ => gap_cells >> 1,
             };
             Ok(generate_block_gap_0(gap, gap_cells, pattern, spos, ctx))
         }
         1 => {
             generate_gap_from_description(stream, gap, gap_cells, true, ctx)?;
             // Forward gap: splice at the hint if it lands inside, else the start.
-            Ok(if hint_inside(ipos, gap_cells) {
-                ipos
-            } else {
-                0
-            })
+            Ok(splice_hint(ipos, gap_cells).unwrap_or(0))
         }
         2 => {
             generate_gap_from_description(stream, gap, gap_cells, false, ctx)?;
             // Backward gap: splice at the hint if it lands inside, else the end.
-            Ok(if hint_inside(ipos, gap_cells) {
-                ipos
-            } else {
-                gap_cells
-            })
+            Ok(splice_hint(ipos, gap_cells).unwrap_or(gap_cells))
         }
         3 => generate_block_gap_3(gap, gap_cells, stream, ipos, ctx),
         other => Err(IpfError::UnsupportedGapType(other)),
     }
 }
 
-/// Whether an index-aligned splice hint lands strictly inside a gap (MAME's `ipos < gap_cells-16`,
-/// with at least 16 cells of margin either side). `saturating_add` keeps the huge [`IPOS_NONE`]
-/// sentinel from wrapping into range; equivalent to the reference test for every valid hint.
-const fn hint_inside(ipos: u32, gap_cells: u32) -> bool {
-    ipos >= SPLICE_MARGIN && ipos.saturating_add(SPLICE_MARGIN) < gap_cells
+/// The index-aligned splice hint if it lands strictly inside the gap (MAME's `ipos < gap_cells-16`,
+/// with at least 16 cells of margin either side); `None` if there is no hint or it falls outside.
+const fn splice_hint(ipos: Option<u32>, gap_cells: u32) -> Option<u32> {
+    match ipos {
+        Some(ipos) if ipos >= SPLICE_MARGIN && ipos + SPLICE_MARGIN < gap_cells => Some(ipos),
+        _ => None,
+    }
 }
 
 /// A type-3 gap: a forward (pre-splice) description then a backward (post-splice) one, meeting at
@@ -248,14 +241,14 @@ fn generate_block_gap_3(
     gap: &mut [Cell],
     gap_cells: u32,
     stream: &[u8],
-    ipos: u32,
+    ipos: Option<u32>,
     ctx: &mut bool,
 ) -> Result<u32, IpfError> {
-    let (presize, post_start) = gap_reserved_size(stream)?;
+    let (pre_reserved, post_start) = gap_reserved_size(stream)?;
     let post_stream = stream.get(post_start..).unwrap_or(&[]);
-    let (postsize, _) = gap_reserved_size(post_stream)?;
-    let sum = presize
-        .checked_add(postsize)
+    let (post_reserved, _) = gap_reserved_size(post_stream)?;
+    let sum = pre_reserved
+        .checked_add(post_reserved)
         .ok_or(IpfError::MalformedStream)?;
     if sum > gap_cells {
         return Err(IpfError::MalformedStream);
@@ -263,13 +256,13 @@ fn generate_block_gap_3(
     // The index-aligned hint wins when it lands inside the gap. Otherwise, when only the forward
     // description has a slack pattern, it owns all space not reserved by the backward description.
     // If both sides can absorb slack (or neither can), split it evenly around the reserved halves.
-    // `presize <= sum <= gap_cells <= gap.len()`, so `spos` indexes within the gap either way.
-    let spos = if hint_inside(ipos, gap_cells) {
-        ipos
-    } else if has_slack_pattern(stream) && !has_slack_pattern(post_stream) {
-        gap_cells - postsize
-    } else {
-        presize + (gap_cells - sum) / 2
+    // `pre_reserved <= sum <= gap_cells <= gap.len()`, so `spos` indexes within the gap either way.
+    let spos = match splice_hint(ipos, gap_cells) {
+        Some(ipos) => ipos,
+        None if has_slack_pattern(stream) && !has_slack_pattern(post_stream) => {
+            gap_cells - post_reserved
+        }
+        None => pre_reserved + (gap_cells - sum) / 2,
     };
     generate_gap_from_description(stream, &mut gap[..spos as usize], spos, true, ctx)?;
     let post_size = gap_cells
@@ -440,12 +433,13 @@ fn generate_block_gap_0(
     let pat = [pattern];
     let mut at = 0usize;
     mfm::write_mfm(gap, &mut at, &pat, 0, 8, spos, ctx);
-    let mut delta = 0u32;
-    if gap_cells & 1 == 1 {
+    let delta = if gap_cells & 1 == 1 {
         gap[at] = Cell::Zero;
         at += 1;
-        delta = 1;
-    }
+        1
+    } else {
+        0u32
+    };
     let tail_off = spos.wrapping_add(delta).wrapping_sub(gap_cells);
     mfm::write_mfm(
         gap,
@@ -504,7 +498,7 @@ mod tests {
         ];
         let mut gap = [Cell::Zero; 32];
         let mut ctx = false;
-        let splice = generate_block_gap_3(&mut gap, 32, &stream, IPOS_NONE, &mut ctx).unwrap();
+        let splice = generate_block_gap_3(&mut gap, 32, &stream, None, &mut ctx).unwrap();
         assert_eq!(splice, 24); // 32 cells minus the backward description's 8 reserved cells
     }
 
@@ -516,7 +510,7 @@ mod tests {
         ];
         let mut gap = [Cell::Zero; 32];
         let mut ctx = false;
-        let splice = generate_block_gap_3(&mut gap, 32, &stream, IPOS_NONE, &mut ctx).unwrap();
+        let splice = generate_block_gap_3(&mut gap, 32, &stream, None, &mut ctx).unwrap();
         assert_eq!(splice, 16);
     }
 }

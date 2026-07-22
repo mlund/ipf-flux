@@ -1,5 +1,6 @@
 /target
 Cargo.lock
+*.swp
 
 # Copyrighted disk images and their libcapsimage-derived golden vectors, used
 # only as local test fixtures — never vendored or committed.

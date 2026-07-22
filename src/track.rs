@@ -11,7 +11,7 @@
 //! byte-granular `timebuf`.
 
 use super::mfm::{self, Cell};
-use super::{IpfError, Track, WeakRegion, block, timing};
+use super::{block, timing, IpfError, Track, WeakRegion};
 #[cfg(not(feature = "std"))]
 use alloc::{vec, vec::Vec};
 
@@ -42,11 +42,7 @@ pub(super) fn generate(
     for i in 0..bc {
         data_pos[i] = pos as u32;
         // The last block's splice is aligned to the index so the rotation below lands it at cell 0.
-        let ipos = if variable_density && i == bc - 1 {
-            size_cells - index_cells
-        } else {
-            block::IPOS_NONE
-        };
+        let ipos = (variable_density && i == bc - 1).then(|| size_cells - index_cells);
         let b = block::generate_block(payload, i, ipos, &mut track, &mut pos, &mut ctx)?;
         gap_pos[i] = b.gap as u32;
         splice = b.splice;

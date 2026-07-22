@@ -2,8 +2,8 @@
 [package]
 name = "ipf-flux"
 version = "0.1.0"
-edition = "2024"
-rust-version = "1.85"
+edition = "2021"
+rust-version = "1.81"
 license = "BSD-3-Clause"
 description = "Native IPF (SPS/CAPS) floppy-image decoder — turns .ipf tracks into MFM flux cells without libcapsimage"
 repository = "https://github.com/mlund/ipf-flux"

@@ -7,8 +7,8 @@
 //! whole byte and places adjacent runs consecutively, starting at the byte containing the first
 //! affected cell.
 
-use super::IpfError;
 use super::chunk::be_u32;
+use super::IpfError;
 #[cfg(not(feature = "std"))]
 use alloc::{vec, vec::Vec};
 
@@ -17,6 +17,10 @@ const NOMINAL_NS: u32 = 2000;
 
 /// The per-byte density of a nominal (un-sped) cell — the 1000 baseline CAPS reports.
 const NOMINAL_DENSITY: u16 = (NOMINAL_NS / 2) as u16;
+
+/// Type 9's per-block fast/slow speeds (ns), selected by its descriptor mask.
+const T9_FAST_NS: u32 = 1900;
+const T9_SLOW_NS: u32 = 2100;
 
 /// The all-nominal per-byte density of a uniform (type-2) track: what [`per_byte_density`] would
 /// yield for an all-nominal track, but without building and reducing the full per-cell ns array —
@@ -122,9 +126,9 @@ pub(super) fn per_cell_ns(
             let mask = be_u32(payload.get(24..28).ok_or(IpfError::MalformedStream)?, 0);
             for i in 1..bc {
                 let ns = if mask & (1 << (i - 1)) != 0 {
-                    1900
+                    T9_FAST_NS
                 } else {
-                    2100
+                    T9_SLOW_NS
                 };
                 fill_range(&mut t, data_pos[i], gap_pos[i], ns);
             }
@@ -212,7 +216,7 @@ pub(super) fn per_byte_density(per_cell: &[u32], timing_type: u32) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOMINAL_NS, per_byte_density, per_cell_ns};
+    use super::{per_byte_density, per_cell_ns, NOMINAL_NS};
 
     #[test]
     fn density_runs_accumulate_their_byte_rounding() {
