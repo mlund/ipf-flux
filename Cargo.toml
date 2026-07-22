@@ -20,3 +20,8 @@ default = ["std"]
 # Enables the filesystem convenience API (`Image::open`) and the `IpfError::Io` variant.
 # Disable (`default-features = false`) for a `no_std` + `alloc` build.
 std = []
+
+# The example reads files via `Image::open`, so it needs the `std` feature.
+[[example]]
+name = "ipf-info"
+required-features = ["std"]
