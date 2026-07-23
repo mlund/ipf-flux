@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/mlund/ipf-flux/actions/workflows/ci.yml/badge.svg)](https://github.com/mlund/ipf-flux/actions/workflows/ci.yml)
 
-`ipf-flux` is a native, safe Rust decoder for CAPS/SPS `.ipf` floppy images.
+`ipf-flux` is a native, safe Rust decoder for CAPS (Classic Amiga Preservation Society) / SPS
+(Software Preservation Society) `.ipf` (Interchangeable Preservation Format) floppy images.
 It parses the container, validates record CRCs, and decodes individual tracks into magnetic
 cell data without relying on `libcapsimage`.
 
@@ -20,7 +21,7 @@ The crate is designed as a small, deep API:
 
 - Pure Rust IPF parsing and decoding.
 - `no_std`-friendly core; the default `std` feature adds filesystem loading and I/O errors.
-- Validates CAPS record structure and CRC-32 checksums.
+- Validates CAPS record structure and CRC (Cyclic Redundancy Check)-32 checksums.
 - Reads `INFO`, `IMGE`, and `DATA` records.
 - Handles standard timing types 2–9, including variable-density and circular timing regions.
 - Handles gap types 0–3, including asymmetric slack patterns and index-aligned write splices.
